@@ -107,7 +107,7 @@ pub const Builder = struct {
         const version: i32 = @intCast(profile.protocol_version);
         return switch (kind) {
             .request_network_settings => encode(&self.storage, control.RequestNetworkSettings{ .protocol_version = version }),
-            .network_settings => encode(&self.storage, control.NetworkSettings{ .compression_threshold = 0, .compression_algorithm = .snappy }),
+            .network_settings => encode(&self.storage, control.NetworkSettings{ .compression_threshold = 1, .compression_algorithm = .snappy }),
             .login => encode(&self.storage, control.Login{ .protocol_version = version, .connection_request = "fixture" }),
             .server_to_client_handshake => encode(&self.storage, control.ServerToClientHandshake{ .token = "fixture" }),
             .client_to_server_handshake => encode(&self.storage, control.ClientToServerHandshake{}),

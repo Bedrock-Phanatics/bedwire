@@ -412,7 +412,7 @@ fn benchTap(io: std.Io, pool: *bedwire.BufferPool, iterations: usize) !Result {
     for (0..4) |i| {
         const packet = try switch (i) {
             0 => control.encode(&packet_storage[i], control.RequestNetworkSettings{ .protocol_version = tap_version }),
-            1 => control.encode(&packet_storage[i], control.NetworkSettings{ .compression_threshold = 0, .compression_algorithm = .snappy }),
+            1 => control.encode(&packet_storage[i], control.NetworkSettings{ .compression_threshold = 1, .compression_algorithm = .snappy }),
             2 => control.encode(&packet_storage[i], control.Login{ .protocol_version = tap_version, .connection_request = "fixture" }),
             else => control.encode(&packet_storage[i], control.ServerToClientHandshake{ .token = "fixture" }),
         };

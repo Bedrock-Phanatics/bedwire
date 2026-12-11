@@ -145,13 +145,7 @@ pub const Tap = struct {
                 .network_settings => {
                     if (next_phase != .awaiting_settings or direction != .server_to_client) return error.InvalidState;
                     const settings = try control.decodeForProtocol(control.NetworkSettings, bytes, self.limits, self.protocol_version);
-                    const algorithm: compression_mod.Algorithm = switch (settings.compression_algorithm) {
-                        .zlib => .deflate,
-                        .snappy => .snappy,
-                        .none => .none,
-                        _ => return error.UnsupportedCompression,
-                    };
-                    try next_compression.negotiate(algorithm, settings.compression_threshold);
+                    try next_compression.negotiate(try compression_mod.Algorithm.fromNetworkSettings(settings), settings.compression_threshold);
                     next_phase = .awaiting_login;
                 },
                 .login => {

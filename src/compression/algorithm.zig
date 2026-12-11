@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const Limits = @import("../limits.zig").Limits;
+const NetworkSettings = @import("../wire/control.zig").NetworkSettings;
 const flate = @import("flate.zig");
 const snappy = @import("snappy.zig");
 
@@ -16,6 +17,16 @@ pub const Algorithm = enum(u8) {
             0xff => .none,
             else => error.UnsupportedCompression,
         };
+    }
+
+    pub fn fromNetworkSettings(settings: NetworkSettings) error{UnsupportedCompression}!Algorithm {
+        const algorithm: Algorithm = switch (settings.compression_algorithm) {
+            .zlib => .deflate,
+            .snappy => .snappy,
+            .none => .none,
+            _ => return error.UnsupportedCompression,
+        };
+        return if (settings.compression_threshold == 0) .none else algorithm;
     }
 };
 pub const CompressionMode = @FieldType(SessionFeatures, "compression_mode");

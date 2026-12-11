@@ -45,7 +45,7 @@ pub const Options = struct {
     pool: *BufferPool,
     policy: SessionPolicy = .{},
     features: SessionFeatures = .{},
-    /// Only compared by `canRelayTo`; the client's version is checked by the embedder or a Tap.
+    /// Selects versioned packet layouts and is compared by `canRelayTo`. The embedder checks the client's version.
     protocol_version: u32 = 0,
 };
 
@@ -466,13 +466,7 @@ pub const Session = struct {
 
     pub fn negotiateFromSettings(self: *Self, packet: Self.Packet) !void {
         const settings = try self.decodeControl(control.NetworkSettings, packet);
-        const algorithm: Algorithm = switch (settings.compression_algorithm) {
-            .zlib => .deflate,
-            .snappy => .snappy,
-            .none => .none,
-            _ => return error.UnsupportedCompression,
-        };
-        try self.negotiateCompression(algorithm, settings.compression_threshold);
+        try self.negotiateCompression(try Algorithm.fromNetworkSettings(settings), settings.compression_threshold);
     }
 
     pub fn authenticateLoginPacket(self: *Self, allocator: std.mem.Allocator, packet: Self.Packet, policy: TrustPolicy) !identity_mod.Identity {

@@ -118,11 +118,12 @@ pub fn parse(packet: []const u8) DecodeError!Envelope {
     return .{ .header = header, .payload = reader.rest() };
 }
 
-/// Decodes a whole control packet, rejecting another kind or bytes past the last field.
+/// Decodes a control packet in the original layout. Use `decodeForProtocol` for a configured version.
 pub fn decode(comptime T: type, packet: []const u8, limits: Limits) DecodeError!T {
     return decodeForProtocol(T, packet, limits, 0);
 }
 
+/// Uses the protocol's layout and rejects another packet kind or bytes past the last field.
 pub fn decodeForProtocol(comptime T: type, packet: []const u8, limits: Limits, protocol_version: u32) DecodeError!T {
     if (packet.len > limits.max_packet_bytes) return error.LimitExceeded;
     const envelope = try parse(packet);

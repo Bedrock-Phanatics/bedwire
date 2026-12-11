@@ -16,7 +16,7 @@ test "Bedrock 1.26.70 negotiates compression with a required SCTP recovery profi
 
     var storage: [64]u8 = undefined;
     const settings = support.encode(&storage, control.NetworkSettings{
-        .compression_threshold = 256,
+        .compression_threshold = 0,
         .compression_algorithm = .snappy,
         .recovery_profile = .fast,
     });
@@ -32,7 +32,7 @@ test "Bedrock 1.26.70 negotiates compression with a required SCTP recovery profi
     const decoded = try pair.client.decodeControl(control.NetworkSettings, received);
     try testing.expectEqual(@as(?control.NetworkSettings.RecoveryProfile, .fast), decoded.recovery_profile);
     try pair.client.negotiateFromSettings(received);
-    try testing.expectEqual(bedwire.compression.Algorithm.snappy, pair.client.compression.algorithm);
+    try testing.expectEqual(bedwire.compression.Algorithm.none, pair.client.compression.algorithm);
 }
 
 test "a full handshake runs on packets built by the control codec" {

@@ -165,31 +165,41 @@ test "legacy Tap starts at Login with implicit DEFLATE" {
 test "tap follows DEFLATE and marked uncompressed negotiation" {
     var pool = try bedwire.BufferPool.init(testing.allocator, support.limits, bedwire.PoolConfig.observer());
     defer pool.deinit();
-    const WireAlgorithm = bedwire.control.NetworkSettings.Algorithm;
-    const cases = .{
-        .{ .wire = WireAlgorithm.zlib, .algorithm = bedwire.compression.Algorithm.deflate, .threshold = @as(u16, 0) },
-        .{ .wire = WireAlgorithm.snappy, .algorithm = bedwire.compression.Algorithm.snappy, .threshold = @as(u16, 512) },
-        .{ .wire = WireAlgorithm.none, .algorithm = bedwire.compression.Algorithm.none, .threshold = @as(u16, 0) },
+    const NetworkSettings = bedwire.control.NetworkSettings;
+    const cases: []const struct {
+        settings: NetworkSettings,
+        algorithm: bedwire.compression.Algorithm,
+        version: u32 = support.modern.protocol_version,
+    } = &.{
+        .{ .settings = .{ .compression_algorithm = .zlib, .compression_threshold = 1 }, .algorithm = .deflate },
+        .{ .settings = .{ .compression_algorithm = .snappy, .compression_threshold = 512 }, .algorithm = .snappy },
+        .{ .settings = .{ .compression_algorithm = .none, .compression_threshold = 0 }, .algorithm = .none },
+        .{
+            .settings = .{ .compression_algorithm = .zlib, .compression_threshold = 0, .recovery_profile = .fast },
+            .algorithm = .none,
+            .version = 2259,
+        },
     };
     inline for (cases) |case| {
-        var tap = try bedwire.Tap.init(.{ .features = support.modern.features, .protocol_version = support.modern.protocol_version, .pool = &pool });
+        const profile: support.Profile = .{ .protocol_version = case.version, .features = support.modern.features };
+        var tap = try bedwire.Tap.init(.{ .features = profile.features, .protocol_version = profile.protocol_version, .pool = &pool });
         defer tap.deinit();
         var builder: support.Builder = .{};
         var storage: [support.limits.max_frame_bytes]u8 = undefined;
-        var packets = try tap.observe(.client_to_server, try plain(&storage, builder.make(support.modern, .request_network_settings)));
+        var packets = try tap.observe(.client_to_server, try plain(&storage, builder.make(profile, .request_network_settings)));
         packets.deinit();
 
         var settings_storage: [128]u8 = undefined;
-        const settings = support.encode(&settings_storage, bedwire.control.NetworkSettings{ .compression_threshold = case.threshold, .compression_algorithm = case.wire });
+        const settings = support.encode(&settings_storage, case.settings);
         packets = try tap.observe(.server_to_client, try plain(&storage, settings));
         packets.deinit();
 
-        const login = try compressed(&storage, builder.make(support.modern, .login), case.algorithm, case.threshold);
-        if (case.threshold != 0 or case.algorithm == .none) try testing.expectEqual(@as(u8, 0xff), login[1]);
+        try testing.expectEqual(case.algorithm, tap.compression.algorithm);
+        const login = try compressed(&storage, builder.make(profile, .login), case.algorithm, case.settings.compression_threshold);
         packets = try tap.observe(.client_to_server, login);
         try testing.expectEqual(bedwire.PacketKind.login, packets.next().?.kind);
         packets.deinit();
-        const handshake = try compressed(&storage, builder.make(support.modern, .server_to_client_handshake), case.algorithm, case.threshold);
+        const handshake = try compressed(&storage, builder.make(profile, .server_to_client_handshake), case.algorithm, case.settings.compression_threshold);
         packets = try tap.observe(.server_to_client, handshake);
         try testing.expectEqual(bedwire.PacketKind.server_to_client_handshake, packets.next().?.kind);
         packets.deinit();
