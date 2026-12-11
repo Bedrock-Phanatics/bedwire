@@ -461,7 +461,7 @@ pub const Session = struct {
     /// Decodes one of the control packets in `bedwire.control`, such as `control.NetworkSettings`.
     pub fn decodeControl(self: *const Self, comptime T: type, packet: Self.Packet) !T {
         if (packet.kind != T.kind) return error.InvalidState;
-        return control.decode(T, packet.bytes, self.limits);
+        return control.decodeForProtocol(T, packet.bytes, self.limits, self.protocol_version);
     }
 
     pub fn negotiateFromSettings(self: *Self, packet: Self.Packet) !void {
@@ -769,7 +769,7 @@ pub const Session = struct {
     noinline fn decodeStep(self: *const Self, startup: *Startup, bytes: []const u8, kind: PacketKind) !void {
         switch (kind) {
             .request_network_settings => _ = try control.decode(control.RequestNetworkSettings, bytes, self.limits),
-            .network_settings => _ = try control.decode(control.NetworkSettings, bytes, self.limits),
+            .network_settings => _ = try control.decodeForProtocol(control.NetworkSettings, bytes, self.limits, self.protocol_version),
             .login => _ = try control.decode(control.Login, bytes, self.limits),
             .server_to_client_handshake => _ = try control.decode(control.ServerToClientHandshake, bytes, self.limits),
             .client_to_server_handshake => _ = try control.decode(control.ClientToServerHandshake, bytes, self.limits),

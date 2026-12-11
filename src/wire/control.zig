@@ -1,5 +1,5 @@
-//! The protocol-version independent part of the Bedrock packet layer: the packet header and the handful of
-//! control packets the session machine reads. Everything else is opaque bytes for the embedder to decode.
+//! The packet header and the handful of control packets the session machine reads.
+//! Everything else is opaque bytes for the embedder to decode.
 const std = @import("std");
 
 const Limits = @import("../limits.zig").Limits;
@@ -120,11 +120,15 @@ pub fn parse(packet: []const u8) DecodeError!Envelope {
 
 /// Decodes a whole control packet, rejecting another kind or bytes past the last field.
 pub fn decode(comptime T: type, packet: []const u8, limits: Limits) DecodeError!T {
+    return decodeForProtocol(T, packet, limits, 0);
+}
+
+pub fn decodeForProtocol(comptime T: type, packet: []const u8, limits: Limits, protocol_version: u32) DecodeError!T {
     if (packet.len > limits.max_packet_bytes) return error.LimitExceeded;
     const envelope = try parse(packet);
     if (envelope.header.packet_id != T.kind.id()) return error.InvalidPacketId;
     var reader: Reader = .init(envelope.payload, limits.max_packet_bytes);
-    const value = try T.read(&reader);
+    const value = if (T == NetworkSettings) try T.readForProtocol(&reader, protocol_version) else try T.read(&reader);
     if (T.kind != .start_game) try reader.finish();
     return value;
 }
@@ -425,20 +429,32 @@ pub const NetworkSettings = struct {
     pub const kind: PacketKind = .network_settings;
 
     pub const Algorithm = enum(u16) { zlib = 0, snappy = 1, none = 0xffff, _ };
+    pub const RecoveryProfile = enum(u8) { conservative = 0, fast = 1, balanced = 2 };
+
+    const recovery_profile_protocol = 2259;
 
     compression_threshold: u16,
     compression_algorithm: Algorithm,
     client_throttle_enabled: bool = false,
     client_throttle_threshold: u8 = 0,
     client_throttle_scalar: f32 = 0,
+    recovery_profile: ?RecoveryProfile = null,
 
     pub fn read(reader: *Reader) DecodeError!NetworkSettings {
+        return readForProtocol(reader, 0);
+    }
+
+    fn readForProtocol(reader: *Reader, protocol_version: u32) DecodeError!NetworkSettings {
         return .{
             .compression_threshold = try reader.int(u16, .little),
             .compression_algorithm = @fromBackingInt(try reader.int(u16, .little)),
             .client_throttle_enabled = try reader.boolean(),
             .client_throttle_threshold = try reader.byte(),
             .client_throttle_scalar = @bitCast(try reader.int(u32, .little)),
+            .recovery_profile = if (protocol_version >= recovery_profile_protocol)
+                std.enums.fromInt(RecoveryProfile, try reader.byte()) orelse return error.InvalidEnum
+            else
+                null,
         };
     }
 
@@ -448,6 +464,7 @@ pub const NetworkSettings = struct {
         try writer.boolean(self.client_throttle_enabled);
         try writer.byte(self.client_throttle_threshold);
         try writer.int(u32, @bitCast(self.client_throttle_scalar), .little);
+        if (self.recovery_profile) |profile| try writer.byte(@backingInt(profile));
     }
 };
 

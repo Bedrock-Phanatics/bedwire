@@ -144,7 +144,7 @@ pub const Tap = struct {
                 },
                 .network_settings => {
                     if (next_phase != .awaiting_settings or direction != .server_to_client) return error.InvalidState;
-                    const settings = try control.decode(control.NetworkSettings, bytes, self.limits);
+                    const settings = try control.decodeForProtocol(control.NetworkSettings, bytes, self.limits, self.protocol_version);
                     const algorithm: compression_mod.Algorithm = switch (settings.compression_algorithm) {
                         .zlib => .deflate,
                         .snappy => .snappy,

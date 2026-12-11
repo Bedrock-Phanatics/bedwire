@@ -5,6 +5,36 @@ const control = bedwire.control;
 
 const testing = std.testing;
 
+test "Bedrock 1.26.70 negotiates compression with a required SCTP recovery profile" {
+    const profile: support.Profile = .{ .protocol_version = 2259, .features = support.modern.features };
+    var pair = try support.Pair.init(testing.allocator, profile);
+    defer pair.deinit();
+
+    var builder: support.Builder = .{};
+    var request = try pair.clientToServer(&.{builder.make(profile, .request_network_settings)});
+    request.deinit();
+
+    var storage: [64]u8 = undefined;
+    const settings = support.encode(&storage, control.NetworkSettings{
+        .compression_threshold = 256,
+        .compression_algorithm = .snappy,
+        .recovery_profile = .fast,
+    });
+    try testing.expectError(error.TrailingData, control.decodeForProtocol(control.NetworkSettings, settings, support.limits, 2225));
+    try testing.expectError(error.EndOfStream, pair.server.encodeOne(settings[0 .. settings.len - 1]));
+    storage[settings.len - 1] = 3;
+    try testing.expectError(error.InvalidEnum, pair.server.encodeOne(settings));
+    storage[settings.len - 1] = 1;
+
+    var packets = try pair.serverToClient(&.{settings});
+    defer packets.deinit();
+    const received = packets.next().?;
+    const decoded = try pair.client.decodeControl(control.NetworkSettings, received);
+    try testing.expectEqual(@as(?control.NetworkSettings.RecoveryProfile, .fast), decoded.recovery_profile);
+    try pair.client.negotiateFromSettings(received);
+    try testing.expectEqual(bedwire.compression.Algorithm.snappy, pair.client.compression.algorithm);
+}
+
 test "a full handshake runs on packets built by the control codec" {
     const allocator = testing.allocator;
 
