@@ -584,7 +584,7 @@ pub const Session = struct {
         if (!ordered) return error.InvalidState;
         if (self.crypto != null) return error.InvalidState;
 
-        self.crypto = SessionCrypto.init(key);
+        self.crypto = SessionCrypto.initCipher(key, self.session_features.cipher);
         self.state = .encrypted_handshake;
     }
 
@@ -675,7 +675,7 @@ pub const Session = struct {
         var key = try ecdh.derive(secret, peer, salt);
         defer std.crypto.secureZero(u8, &key);
 
-        self.crypto = SessionCrypto.init(key);
+        self.crypto = SessionCrypto.initCipher(key, self.session_features.cipher);
         self.state = .encrypted_handshake;
     }
 
@@ -768,8 +768,11 @@ pub const Session = struct {
             .server_to_client_handshake => _ = try control.decode(control.ServerToClientHandshake, bytes, self.limits),
             .client_to_server_handshake => _ = try control.decode(control.ClientToServerHandshake, bytes, self.limits),
             .resource_pack_client_response => {
-                const response = try control.decode(control.ResourcePackClientResponse, bytes, self.limits);
-                if (response.status == .resource_pack_stack_finished) {
+                const status = switch (self.session_features.resource_pack_response) {
+                    .current => (try control.decode(control.ResourcePackClientResponse, bytes, self.limits)).status,
+                    .fixed => (try control.decode(control.FixedResourcePackClientResponse, bytes, self.limits)).status,
+                };
+                if (status == .resource_pack_stack_finished) {
                     if (!self.exchanged(.resource_pack_stack, .server)) return error.InvalidState;
                     startup.packs_completed = true;
                 }

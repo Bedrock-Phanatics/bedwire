@@ -6,7 +6,7 @@ Bedwire sits between a transport such as RakNet or NetherNet and the application
 
 - Client and server sessions with runtime protocol settings and resource limits
 - Snappy and DEFLATE compression, with optional libdeflate
-- AES session encryption and JWT-based login verification
+- AES session encryption (CTR, and CFB8 for clients before 1.16.220) and JWT-based login verification
 - Reusable buffer pools and borrowed packet data
 - RakNet and NetherNet transport adapters
 - Proxy observation, session relay and resource-pack utilities

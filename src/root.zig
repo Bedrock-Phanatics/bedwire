@@ -42,6 +42,7 @@ pub const crypto = struct {
     pub const spki = @import("crypto/spki.zig");
     pub const ecdh = @import("crypto/ecdh.zig");
     pub const SessionCrypto = @import("crypto/session_crypto.zig").SessionCrypto;
+    pub const Cipher = @import("crypto/session_crypto.zig").Cipher;
 };
 
 pub const auth = struct {
