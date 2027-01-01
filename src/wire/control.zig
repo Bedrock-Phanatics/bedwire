@@ -399,6 +399,9 @@ pub const FixedResourcePackClientResponse = struct {
     }
 
     pub fn write(self: FixedResourcePackClientResponse, writer: *Writer) EncodeError!void {
+        var reader: Reader = .init(self.packs, self.packs.len);
+        for (0..self.count) |_| _ = reader.string() catch return error.InvalidValue;
+        reader.finish() catch return error.InvalidValue;
         try writer.byte(@as(u8, @intCast(@backingInt(self.status))) + 1);
         try writer.int(u16, self.count, .little);
         try writer.raw(self.packs);
@@ -659,6 +662,9 @@ test "resource pack responses validate every variant like the full codec" {
     const fixed = try encode(&storage, FixedResourcePackClientResponse{ .status = .downloading, .count = 2, .packs = &.{ 1, 'a', 0 } });
     try testing.expectEqualSlices(u8, &.{ 8, 2, 2, 0, 1, 'a', 0 }, fixed);
     try testing.expectEqual(2, (try decode(FixedResourcePackClientResponse, fixed, test_limits)).count);
+    try testing.expectError(error.InvalidValue, encode(&storage, FixedResourcePackClientResponse{ .status = .downloading, .count = 1 }));
+    try testing.expectError(error.InvalidValue, encode(&storage, FixedResourcePackClientResponse{ .status = .downloading, .packs = &.{0} }));
+    try testing.expectError(error.InvalidValue, encode(&storage, FixedResourcePackClientResponse{ .status = .downloading, .count = 1, .packs = &.{ 1, 0xff } }));
     for ([_]u8{ 0, 5 }) |status| try testing.expectError(error.InvalidEnum, decode(FixedResourcePackClientResponse, &.{ 8, status, 0, 0 }, test_limits));
     try testing.expectError(error.EndOfStream, decode(FixedResourcePackClientResponse, &.{ 8, 2, 0xff, 0xff }, test_limits));
     try testing.expectError(error.TrailingData, decode(FixedResourcePackClientResponse, &.{ 8, 4, 0, 0, 0 }, test_limits));
