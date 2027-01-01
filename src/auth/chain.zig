@@ -14,6 +14,8 @@ pub const ChainPolicy = struct {
     allow_offline: bool = false,
     trusted_issuer_key: ?spki.Ecdsa.PublicKey = null,
     root: ?spki.Ecdsa.PublicKey = null,
+    /// Also accepted as the root, for chains that an older Mojang key still signs.
+    previous_root: ?spki.Ecdsa.PublicKey = null,
 };
 
 pub fn verifyChain(
@@ -67,7 +69,8 @@ pub fn verifyChain(
 
         next_key = try spki.fromBase64(try jwt.string(token.payload.value, "identityPublicKey"));
         const untrusted_root = online and i == 0 and
-            !sameKey(next_key.?, policy.root orelse moj_root.key());
+            !sameKey(next_key.?, policy.root orelse moj_root.key()) and
+            (policy.previous_root == null or !sameKey(next_key.?, policy.previous_root.?));
         if (untrusted_root) return error.UntrustedChain;
 
         if (online and i < 2) {

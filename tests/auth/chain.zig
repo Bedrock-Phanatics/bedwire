@@ -53,6 +53,8 @@ test "an untrusted root is refused" {
 
     const wrong = try support.deterministicKey(9);
     try testing.expectError(error.UntrustedChain, auth.verifyChain(allocator, chain, client_data, .{ .now = 100, .root = wrong.public_key }, support.limits));
+    var identity = try auth.verifyChain(allocator, chain, client_data, .{ .now = 100, .root = wrong.public_key, .previous_root = k[1].public_key }, support.limits);
+    identity.deinit();
 }
 
 test "expired and not-yet-valid chains are refused" {

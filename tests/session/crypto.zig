@@ -291,3 +291,72 @@ test "a bad checksum from a separate buffer wipes the output and closes" {
     try testing.expectEqualSlices(u8, &before, sealed);
     try testing.expectError(error.SessionClosed, fresh.openFrom(&dest, sealed));
 }
+
+test "CFB8 matches OpenSSL over frames of uneven length" {
+    // openssl enc -aes-256-cfb8 over three frames with their checksums, key 00..1f and the key's first half as the IV
+    const expected = "5ba5fbeae5732168d30933a0054aa9c27faec577e985f3888ea8befe4a590ed7cd07ff665054671f50a4502ac1d0374693bf95e405337fa555baeb43ed8927ce3be53468fb57705d";
+    var key: [32]u8 = undefined;
+    for (&key, 0..) |*byte, i| byte.* = @intCast(i);
+    var sender = SessionCrypto.initCipher(key, .cfb8);
+    defer sender.deinit();
+    var in_place = SessionCrypto.initCipher(key, .cfb8);
+    defer in_place.deinit();
+    var separate = SessionCrypto.initCipher(key, .cfb8);
+    defer separate.deinit();
+
+    var offset: usize = 0;
+    for ([_][2]usize{ .{ 5, 1 }, .{ 40, 2 }, .{ 3, 3 } }) |frame| {
+        var storage: [64]u8 = undefined;
+        var plain: [64]u8 = undefined;
+        for (plain[0..frame[0]], 0..) |*byte, i| byte.* = @truncate(i * 7 + frame[1]);
+        @memcpy(storage[0..frame[0]], plain[0..frame[0]]);
+        const sealed = try sender.seal(&storage, frame[0]);
+        var wanted: [64]u8 = undefined;
+        const bytes = try std.fmt.hexToBytes(&wanted, expected[offset * 2 ..][0 .. sealed.len * 2]);
+        try testing.expectEqualSlices(u8, bytes, sealed);
+        offset += sealed.len;
+
+        var copy: [64]u8 = undefined;
+        try testing.expectEqualSlices(u8, plain[0..frame[0]], try separate.openFrom(&copy, sealed));
+        try testing.expectEqualSlices(u8, plain[0..frame[0]], try in_place.open(sealed));
+    }
+    try testing.expectEqual(expected.len / 2, offset);
+}
+
+test "a rejected CFB8 frame is restored" {
+    var receiver = SessionCrypto.initCipher(@splat(0x42), .cfb8);
+    defer receiver.deinit();
+    var bytes: [37]u8 = undefined;
+    for (&bytes, 0..) |*byte, i| byte.* = @truncate(i * 13);
+    const original = bytes;
+    try testing.expectError(error.ChecksumMismatch, receiver.open(&bytes));
+    try testing.expectEqualSlices(u8, &original, &bytes);
+}
+
+test "a legacy session encrypts with CFB8 and reads the fixed pack response" {
+    const allocator = testing.allocator;
+    const profile = comptime blk: {
+        var profile = support.legacy;
+        profile.features.cipher = .cfb8;
+        profile.features.resource_pack_response = .fixed;
+        break :blk profile;
+    };
+    var pair = try support.Pair.init(allocator, profile);
+    defer pair.deinit();
+    const key: [32]u8 = @splat(0x42);
+    for ([_]*bedwire.Session{ &pair.client, &pair.server }) |session| {
+        session.crypto = SessionCrypto.initCipher(key, .cfb8);
+        session.state = .resource_packs;
+    }
+
+    const control = bedwire.control;
+    var storage: [64]u8 = undefined;
+    for ([_]bedwire.PacketKind{ .resource_packs_info, .resource_pack_stack }) |kind| {
+        var packets = try pair.serverToClient(&.{support.packet(&storage, kind.id(), &.{0})});
+        packets.deinit();
+    }
+    var packets = try pair.clientToServer(&.{try control.encode(&storage, control.FixedResourcePackClientResponse{ .status = .resource_pack_stack_finished })});
+    packets.deinit();
+    try testing.expect(pair.server.startup.packs_completed);
+    try testing.expectError(error.InvalidEnum, pair.clientToServer(&.{&.{ 8, 0, 0, 0 }}));
+}

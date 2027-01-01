@@ -381,6 +381,30 @@ pub const ResourcePackClientResponse = struct {
     }
 };
 
+/// The layout older clients send, see `SessionFeatures.resource_pack_response`.
+pub const FixedResourcePackClientResponse = struct {
+    pub const kind: PacketKind = .resource_pack_client_response;
+
+    status: ResourcePackClientResponse.Status,
+    /// The requested packs as `count` length prefixed `uuid_version` strings.
+    count: u16 = 0,
+    packs: []const u8 = "",
+
+    pub fn read(reader: *Reader) DecodeError!FixedResourcePackClientResponse {
+        const status = std.enums.fromInt(ResourcePackClientResponse.Status, std.math.sub(u8, try reader.byte(), 1) catch return error.InvalidEnum) orelse return error.InvalidEnum;
+        const count = try reader.int(u16, .little);
+        const start = reader.cursor;
+        for (0..count) |_| _ = try reader.string();
+        return .{ .status = status, .count = count, .packs = reader.input[start..reader.cursor] };
+    }
+
+    pub fn write(self: FixedResourcePackClientResponse, writer: *Writer) EncodeError!void {
+        try writer.byte(@as(u8, @intCast(@backingInt(self.status))) + 1);
+        try writer.int(u16, self.count, .little);
+        try writer.raw(self.packs);
+    }
+};
+
 pub const SetLocalPlayerAsInitialised = struct {
     pub const kind: PacketKind = .set_local_player_as_initialised;
 
@@ -631,6 +655,13 @@ test "resource pack responses validate every variant like the full codec" {
     try testing.expectError(error.EndOfStream, decode(ResourcePackClientResponse, &.{ 8, 3 }, test_limits));
     try testing.expectError(error.TrailingData, decode(ResourcePackClientResponse, &.{ 8, 3, 0, 0 }, test_limits));
     _ = try decode(ResourcePackClientResponse, &.{ 8, 1, 0, 2, 1, 'a', 0 }, test_limits);
+
+    const fixed = try encode(&storage, FixedResourcePackClientResponse{ .status = .downloading, .count = 2, .packs = &.{ 1, 'a', 0 } });
+    try testing.expectEqualSlices(u8, &.{ 8, 2, 2, 0, 1, 'a', 0 }, fixed);
+    try testing.expectEqual(2, (try decode(FixedResourcePackClientResponse, fixed, test_limits)).count);
+    for ([_]u8{ 0, 5 }) |status| try testing.expectError(error.InvalidEnum, decode(FixedResourcePackClientResponse, &.{ 8, status, 0, 0 }, test_limits));
+    try testing.expectError(error.EndOfStream, decode(FixedResourcePackClientResponse, &.{ 8, 2, 0xff, 0xff }, test_limits));
+    try testing.expectError(error.TrailingData, decode(FixedResourcePackClientResponse, &.{ 8, 4, 0, 0, 0 }, test_limits));
     try testing.expectError(error.EndOfStream, decode(ResourcePackClientResponse, &.{ 8, 1, 0, 2, 1, 'a' }, test_limits));
     try testing.expectError(error.LimitExceeded, decode(ResourcePackClientResponse, &.{ 8, 1, 0, 0xff, 0x7f }, test_limits));
     try testing.expectError(error.InvalidValue, decode(ResourcePackClientResponse, &.{ 8, 1, 0, 0x80, 0x80, 0x04 }, .{}));
@@ -676,7 +707,7 @@ test "decoders survive arbitrary bytes" {
     for (0..20_000) |_| {
         const len = random.uintAtMost(usize, input.len);
         random.bytes(input[0..len]);
-        inline for (.{ Login, PlayStatus, ServerToClientHandshake, ClientToServerHandshake, ResourcePackClientResponse, SetLocalPlayerAsInitialised, StartGame, RequestNetworkSettings, NetworkSettings, ResourcePackDataInfo, ResourcePackChunkData, ResourcePackChunkRequest }) |T| {
+        inline for (.{ Login, PlayStatus, ServerToClientHandshake, ClientToServerHandshake, ResourcePackClientResponse, FixedResourcePackClientResponse, SetLocalPlayerAsInitialised, StartGame, RequestNetworkSettings, NetworkSettings, ResourcePackDataInfo, ResourcePackChunkData, ResourcePackChunkRequest }) |T| {
             if (len != 0) input[0] = @intCast(T.kind.id() & 0x7f);
             if (T.kind.id() >= 0x80 and len > 1) {
                 input[0] |= 0x80;

@@ -1,8 +1,12 @@
 const std = @import("std");
 const Aes = std.crypto.core.aes.Aes256;
 
+/// Minecraft used AES-256-CFB8 before 1.16.220 and AES-256-CTR since. The checksum is the same in both.
+pub const Cipher = enum { ctr, cfb8 };
+
 pub const SessionCrypto = struct {
     key: [32]u8,
+    cipher: Cipher = .ctr,
     aes: Ctx,
     inbound: Stream = .{},
     outbound: Stream = .{},
@@ -11,7 +15,15 @@ pub const SessionCrypto = struct {
     closed: bool = false,
 
     pub fn init(key: [32]u8) SessionCrypto {
-        return .{ .key = key, .aes = Aes.initEnc(key) };
+        return .initCipher(key, .ctr);
+    }
+
+    pub fn initCipher(key: [32]u8, cipher: Cipher) SessionCrypto {
+        const stream: Stream = switch (cipher) {
+            .ctr => .{},
+            .cfb8 => .{ .block = key[0..16].* },
+        };
+        return .{ .key = key, .cipher = cipher, .aes = Aes.initEnc(key), .inbound = stream, .outbound = stream };
     }
 
     pub fn deinit(self: *SessionCrypto) void {
@@ -25,10 +37,10 @@ pub const SessionCrypto = struct {
         if (self.send_counter == std.math.maxInt(u64)) return error.CounterExhausted;
 
         const bytes = storage[0 .. payload_len + 8];
-        try self.outbound.check(bytes.len);
+        if (self.cipher == .ctr) try self.outbound.check(bytes.len);
 
         @memcpy(bytes[payload_len..], &self.checksum(self.send_counter, bytes[0..payload_len]));
-        self.outbound.xor(self.aes, self.key[0..12].*, bytes, bytes);
+        self.encrypt(&self.outbound, bytes);
         self.send_counter += 1;
 
         return bytes;
@@ -40,19 +52,19 @@ pub const SessionCrypto = struct {
         errdefer self.closed = true;
         if (bytes.len < 8) return error.MalformedBatch;
         if (self.recv_counter == std.math.maxInt(u64)) return error.CounterExhausted;
-        try self.inbound.check(bytes.len);
+        if (self.cipher == .ctr) try self.inbound.check(bytes.len);
 
         var original = self.inbound;
         defer std.crypto.secureZero(u8, std.mem.asBytes(&original));
 
-        self.inbound.xor(self.aes, self.key[0..12].*, bytes, bytes);
+        self.decrypt(bytes, bytes);
 
         const payload = bytes[0 .. bytes.len - 8];
         const actual: [8]u8 = bytes[bytes.len - 8 ..][0..8].*;
         const expected = self.checksum(self.recv_counter, payload);
 
         if (!std.crypto.timing_safe.eql([8]u8, actual, expected)) {
-            original.xor(self.aes, self.key[0..12].*, bytes, bytes);
+            self.encrypt(&original, bytes);
             return error.ChecksumMismatch;
         }
 
@@ -67,10 +79,10 @@ pub const SessionCrypto = struct {
         if (source.len < 8) return error.MalformedBatch;
         if (dest.len < source.len) return error.NoSpaceLeft;
         if (self.recv_counter == std.math.maxInt(u64)) return error.CounterExhausted;
-        try self.inbound.check(source.len);
+        if (self.cipher == .ctr) try self.inbound.check(source.len);
 
         const bytes = dest[0..source.len];
-        self.inbound.xor(self.aes, self.key[0..12].*, bytes, source);
+        self.decrypt(bytes, source);
 
         const payload = bytes[0 .. bytes.len - 8];
         const actual: [8]u8 = bytes[bytes.len - 8 ..][0..8].*;
@@ -81,6 +93,20 @@ pub const SessionCrypto = struct {
 
         self.recv_counter += 1;
         return payload;
+    }
+
+    fn encrypt(self: *const SessionCrypto, stream: *Stream, bytes: []u8) void {
+        switch (self.cipher) {
+            .ctr => stream.xor(self.aes, self.key[0..12].*, bytes, bytes),
+            .cfb8 => stream.encryptCfb8(self.aes, bytes),
+        }
+    }
+
+    fn decrypt(self: *SessionCrypto, dest: []u8, source: []const u8) void {
+        switch (self.cipher) {
+            .ctr => self.inbound.xor(self.aes, self.key[0..12].*, dest, source),
+            .cfb8 => self.inbound.decryptCfb8(self.aes, dest, source),
+        }
     }
 
     fn checksum(self: *const SessionCrypto, counter: u64, payload: []const u8) [8]u8 {
@@ -99,6 +125,7 @@ const Ctx = std.crypto.core.aes.AesEncryptCtx(Aes);
 
 const Stream = struct {
     counter: u64 = 2,
+    /// The keystream block for CTR, and the last 16 bytes of ciphertext for CFB8.
     block: [16]u8 = undefined,
     position: usize = 16,
 
@@ -134,6 +161,43 @@ const Stream = struct {
             xorInto(out[0..in.len], in, self.block[0..in.len]);
             self.position = in.len;
         }
+    }
+
+    fn encryptCfb8(self: *Stream, aes: Ctx, bytes: []u8) void {
+        for (bytes) |*byte| {
+            var output: [16]u8 = undefined;
+            aes.encrypt(&output, &self.block);
+            byte.* ^= output[0];
+            self.shift(byte.*);
+        }
+    }
+
+    // Each keystream byte depends only on earlier ciphertext, so blocks decrypt side by side
+    fn decryptCfb8(self: *Stream, aes: Ctx, dest: []u8, source: []const u8) void {
+        const lanes = 8;
+        const whole = source.len - source.len % lanes;
+        var at: usize = 0;
+        while (at != whole) : (at += lanes) {
+            var window: [16 + lanes]u8 = undefined;
+            window[0..16].* = self.block;
+            window[16..].* = source[at..][0..lanes].*;
+            var blocks: [16 * lanes]u8 = undefined;
+            for (0..lanes) |lane| blocks[16 * lane ..][0..16].* = window[lane..][0..16].*;
+            aes.encryptWide(lanes, &blocks, &blocks);
+            for (0..lanes) |lane| dest[at + lane] = window[16 + lane] ^ blocks[16 * lane];
+            self.block = window[lanes..].*;
+        }
+        for (dest[whole..], source[whole..]) |*byte, input| {
+            var output: [16]u8 = undefined;
+            aes.encrypt(&output, &self.block);
+            byte.* = input ^ output[0];
+            self.shift(input);
+        }
+    }
+
+    fn shift(self: *Stream, byte: u8) void {
+        const last: [15]u8 = self.block[1..].*;
+        self.block = last ++ .{byte};
     }
 
     fn iv(self: *const Stream, nonce: [12]u8) [16]u8 {
